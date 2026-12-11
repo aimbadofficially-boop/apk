@@ -1,0 +1,22 @@
+ a50-tests/A50StarterPresetTest.java                | 22 +++++++
+ a50-tests/ParseJava.java                           | 10 ++++
+ a50-tests/check_source.py                          | 69 ++++++++++++++++++++++
+ a50-tests/run.sh                                   | 25 ++++++++
+ app_pojavlauncher/build.gradle                     |  2 +
+ app_pojavlauncher/src/main/AndroidManifest.xml     | 10 ++--
+ .../java/net/kdt/pojavlaunch/LauncherActivity.java |  2 +
+ .../pojavlaunch/fragments/MainMenuFragment.java    | 18 ++++++
+ .../pojavlaunch/fragments/SelectAuthFragment.java  |  3 +
+ .../kdt/pojavlaunch/prefs/A50StarterPreset.java    | 16 +++++
+ .../screens/LauncherPreferenceVideoFragment.java   | 56 ++++++++++++++++++
+ .../src/main/res/drawable/ember_mark.xml           |  9 +++
+ .../main/res/layout/activity_pojav_launcher.xml    |  6 +-
+ .../src/main/res/layout/fragment_launcher.xml      | 48 ++++++++++++++-
+ .../res/layout/fragment_select_auth_method.xml     | 15 ++++-
+ .../main/res/mipmap-anydpi-v26/ember_launcher.xml  |  5 ++
+ .../src/main/res/mipmap-anydpi/ember_launcher.xml  | 10 ++++
+ app_pojavlauncher/src/main/res/values/colors.xml   | 10 ++--
+ .../src/main/res/values/strings_a50.xml            | 18 ++++++
+ app_pojavlauncher/src/main/res/values/styles.xml   |  1 +
+ app_pojavlauncher/src/main/res/xml/pref_video.xml  |  7 +++
+ 21 files changed, 350 insertions(+), 12 deletions(-)

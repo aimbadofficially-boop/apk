@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="a50_nav_play">Play</string>
+    <string name="a50_nav_content">Content</string>
+    <string name="a50_nav_accounts">Accounts</string>
+    <string name="a50_nav_settings">Settings</string>
+    <string name="a50_content_hint">Content: browse or import modpacks. Individual mods and packs are planned.</string>
+    <string name="a50_edit_profile">Edit game profile</string>
+    <string name="a50_microsoft_signup">Create a Microsoft account ↗</string>
+    <string name="a50_preset_title">A50 starter settings (experimental)</string>
+    <string name="a50_preset_summary">Opt-in low-memory starting point; leaves renderer and mods unchanged.</string>
+    <string name="a50_preset_confirm">Set Java heap to %1$d MiB and render resolution to 50%%? Renderer, runtime, game version, mods, worlds and in-game options will not change. These are untested starting values, not an FPS guarantee. Use a small render distance in Minecraft. Settings apply to all game profiles without per-profile overrides.</string>
+    <string name="a50_apply">Apply</string>
+    <string name="a50_preset_restore">Restore settings from before preset</string>
+    <string name="a50_preset_restore_confirm">Restore the Java heap and resolution saved before the first Apply? Any later manual changes to these two settings will be replaced. Other settings will not change.</string>
+    <string name="a50_restore">Restore</string>
+    <string name="ember_credits">Ember Launcher · based on Amethyst / PojavLauncher. Independent project, not affiliated with Mojang or Microsoft.</string>
+</resources>

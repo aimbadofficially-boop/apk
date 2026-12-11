@@ -1,0 +1,19 @@
+/root/.cache/a50-launcher-source-checks/javaparser-core-3.26.3.jar: OK
+warning: [options] source value 8 is obsolete and will be removed in a future release
+warning: [options] target value 8 is obsolete and will be removed in a future release
+warning: [options] To suppress warnings about obsolete options, use -Xlint:-options.
+3 warnings
+PASS: 9 starter-policy assertions (not device tests)
+warning: [options] source value 8 is obsolete and will be removed in a future release
+warning: [options] target value 8 is obsolete and will be removed in a future release
+warning: [options] To suppress warnings about obsolete options, use -Xlint:-options.
+3 warnings
+PASS: Java syntax parsed for 5 modified/new app sources
+PASS: eleven changed/new XML files parse; new string references and per-file IDs checked
+PASS: shortcut source/layout wiring and explicit content/no-account guard patterns present
+PASS: six protected auth/account/settings utility sources match exact upstream baseline
+PASS: build/manifest changes are branding-only; application ID, namespace, providers and permissions unchanged
+PASS: white text on Ember button color has 5.59:1 contrast (computed, not device-verified)
+NOT RUN: Android compilation, UI rendering, login, downloads/install, renderer or device performance
+
+PASS: source checks completed; Android app is still UNCOMPILED.

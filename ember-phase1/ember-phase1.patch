@@ -1,0 +1,625 @@
+diff --git a/a50-tests/A50StarterPresetTest.java b/a50-tests/A50StarterPresetTest.java
+new file mode 100644
+index 0000000..8688b4b
+--- /dev/null
++++ b/a50-tests/A50StarterPresetTest.java
+@@ -0,0 +1,22 @@
++import net.kdt.pojavlaunch.prefs.A50StarterPreset;
++
++/** Policy-only JVM checks; these are not Android UI/device tests. */
++public final class A50StarterPresetTest {
++    private static int assertions;
++    private static void equal(int actual, int expected) {
++        assertions++;
++        if (actual != expected) throw new AssertionError(actual + " != " + expected);
++    }
++    public static void main(String[] args) {
++        equal(A50StarterPreset.heapMiB(false, 3072), 936);
++        equal(A50StarterPreset.heapMiB(true, 3072), 696);
++        equal(A50StarterPreset.heapMiB(false, 2900), 936);
++        equal(A50StarterPreset.heapMiB(false, 1536), 512);
++        equal(A50StarterPreset.heapMiB(true, 768), 296);
++        equal(A50StarterPreset.heapMiB(false, 0), 512);
++        equal(A50StarterPreset.heapMiB(false, -1), 512);
++        equal(A50StarterPreset.heapMiB(false, 6144), 936);
++        equal(A50StarterPreset.RESOLUTION_PERCENT, 50);
++        System.out.println("PASS: " + assertions + " starter-policy assertions (not device tests)");
++    }
++}
+diff --git a/a50-tests/ParseJava.java b/a50-tests/ParseJava.java
+new file mode 100644
+index 0000000..202f993
+--- /dev/null
++++ b/a50-tests/ParseJava.java
+@@ -0,0 +1,10 @@
++import com.github.javaparser.StaticJavaParser;
++import java.nio.file.Paths;
++
++/** Syntax parser only: does not resolve Android APIs/resources or compile the app. */
++public final class ParseJava {
++    public static void main(String[] args) throws Exception {
++        for (String path : args) StaticJavaParser.parse(Paths.get(path));
++        System.out.println("PASS: Java syntax parsed for " + args.length + " modified/new app sources");
++    }
++}
+diff --git a/a50-tests/check_source.py b/a50-tests/check_source.py
+new file mode 100644
+index 0000000..07cb145
+--- /dev/null
++++ b/a50-tests/check_source.py
+@@ -0,0 +1,69 @@
++#!/usr/bin/env python3
++"""Static checks only: not Android resource compilation or runtime tests."""
++from pathlib import Path
++import re
++import subprocess
++import xml.etree.ElementTree as ET
++
++root = Path(__file__).resolve().parents[1]
++base = '9423d6054115767b56de7ed0b83ed18fc1eba3c2'
++src = root / 'app_pojavlauncher/src/main'
++xml_paths = [
++    'layout/activity_pojav_launcher.xml', 'layout/fragment_launcher.xml',
++    'layout/fragment_select_auth_method.xml', 'xml/pref_video.xml', 'values/strings_a50.xml',
++    'values/colors.xml', 'values/styles.xml', 'drawable/ember_mark.xml',
++    'mipmap-anydpi/ember_launcher.xml', 'mipmap-anydpi-v26/ember_launcher.xml',
++]
++strings = {el.attrib['name'] for el in ET.parse(src / 'res/values/strings_a50.xml').getroot()}
++a = '{http://schemas.android.com/apk/res/android}'
++for path in xml_paths:
++    tree = ET.parse(src / 'res' / path)
++    ids = [el.attrib[a+'id'] for el in tree.iter() if a+'id' in el.attrib]
++    assert len(ids) == len(set(ids)), 'duplicate view IDs in ' + path
++    for value in re.findall(r'@string/((?:a50_|ember_)\w+)', (src / 'res' / path).read_text()):
++        assert value in strings, 'missing A50 string ' + value
++ET.parse(src / 'AndroidManifest.xml')
++print('PASS: eleven changed/new XML files parse; new string references and per-file IDs checked')
++
++menu = (src / 'java/net/kdt/pojavlaunch/fragments/MainMenuFragment.java').read_text()
++layout = (src / 'res/layout/fragment_launcher.xml').read_text()
++for shortcut in ('content', 'accounts', 'settings'):
++    key = 'a50_' + shortcut + '_shortcut'
++    assert 'R.id.' + key in menu and '@+id/' + key in layout
++assert 'if (!hasOnlineProfile())' in menu
++assert 'if (accounts.getCount() <= 1) ExtraCore.setValue(ExtraConstants.SELECT_AUTH_METHOD, true);' in menu
++assert 'else accounts.performClick();' in menu
++assert 'ModpackCreateFragment.TAG' in menu
++print('PASS: shortcut source/layout wiring and explicit content/no-account guard patterns present')
++
++# Avoid silently altering entitlement, local-account, token, or renderer safeguards.
++protected = [
++    'java/net/kdt/pojavlaunch/fragments/LocalLoginFragment.java',
++    'java/net/kdt/pojavlaunch/authenticator/microsoft/MicrosoftBackgroundLogin.java',
++    'java/net/kdt/pojavlaunch/fragments/MicrosoftLoginFragment.java',
++    'java/net/kdt/pojavlaunch/Tools.java',
++    'java/net/kdt/pojavlaunch/prefs/LauncherPreferences.java',
++    'java/com/kdt/mcgui/mcAccountSpinner.java',
++]
++for path in protected:
++    repo_path = 'app_pojavlauncher/src/main/' + path
++    original = subprocess.check_output(['git', 'show', base + ':' + repo_path], cwd=root)
++    assert original == (src / path).read_bytes(), 'protected upstream file changed: ' + path
++print('PASS: six protected auth/account/settings utility sources match exact upstream baseline')
++build_original = subprocess.check_output(['git', 'show', base + ':app_pojavlauncher/build.gradle'], cwd=root).decode()
++build_modified = (root / 'app_pojavlauncher/build.gradle').read_text()
++assert build_modified.replace('            resValue "string", "ember_app_name", "Ember Launcher (Dev)"\n', '').replace('            resValue "string", "ember_app_name", "Ember Launcher"\n', '') == build_original
++manifest_original = subprocess.check_output(['git', 'show', base + ':app_pojavlauncher/src/main/AndroidManifest.xml'], cwd=root).decode()
++manifest_modified = (src / 'AndroidManifest.xml').read_text()
++expected = manifest_original.replace('@mipmap/ic_launcher_round', '@mipmap/ember_launcher').replace('@mipmap/ic_launcher', '@mipmap/ember_launcher').replace('@string/app_name', '@string/ember_app_name').replace('@string/app_short_name', '@string/ember_app_name')
++assert expected == manifest_modified
++print('PASS: build/manifest changes are branding-only; application ID, namespace, providers and permissions unchanged')
++
++def luminance(hex_color):
++    values = [int(hex_color[i:i+2], 16)/255 for i in (1, 3, 5)]
++    values = [v/12.92 if v <= .04045 else ((v+.055)/1.055)**2.4 for v in values]
++    return sum(x*y for x, y in zip(values, (.2126, .7152, .0722)))
++contrast = 1.05/(luminance('#9B5700')+.05)
++assert contrast >= 4.5
++print(f'PASS: white text on Ember button color has {contrast:.2f}:1 contrast (computed, not device-verified)')
++print('NOT RUN: Android compilation, UI rendering, login, downloads/install, renderer or device performance')
+diff --git a/a50-tests/run.sh b/a50-tests/run.sh
+new file mode 100755
+index 0000000..be38cb7
+--- /dev/null
++++ b/a50-tests/run.sh
+@@ -0,0 +1,25 @@
++#!/bin/sh
++set -eu
++cd "$(dirname "$0")/.."
++TMP="$(mktemp -d)"
++trap 'rm -rf "$TMP"' EXIT HUP INT TERM
++CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/a50-launcher-source-checks"
++mkdir -p "$CACHE"
++JAR="$CACHE/javaparser-core-3.26.3.jar"
++if [ ! -f "$JAR" ]; then
++    curl -fLsS --max-time 60 https://repo.maven.apache.org/maven2/com/github/javaparser/javaparser-core/3.26.3/javaparser-core-3.26.3.jar -o "$JAR"
++fi
++printf '%s  %s\n' a24c4fa7799ffe0c7a9af11d4eecd757098ed4498f86067bf28b46b2bfea1833 "$JAR" | sha256sum -c -
++APP=app_pojavlauncher/src/main/java/net/kdt/pojavlaunch
++javac --release 8 -d "$TMP" "$APP/prefs/A50StarterPreset.java" a50-tests/A50StarterPresetTest.java
++java -cp "$TMP" A50StarterPresetTest
++javac --release 8 -cp "$JAR" -d "$TMP" a50-tests/ParseJava.java
++java -cp "$TMP:$JAR" ParseJava \
++    "$APP/LauncherActivity.java" \
++    "$APP/fragments/MainMenuFragment.java" \
++    "$APP/fragments/SelectAuthFragment.java" \
++    "$APP/prefs/screens/LauncherPreferenceVideoFragment.java" \
++    "$APP/prefs/A50StarterPreset.java"
++python3 a50-tests/check_source.py
++git diff --check
++printf '\nPASS: source checks completed; Android app is still UNCOMPILED.\n'
+diff --git a/app_pojavlauncher/build.gradle b/app_pojavlauncher/build.gradle
+index 11a696b..ff6da82 100644
+--- a/app_pojavlauncher/build.gradle
++++ b/app_pojavlauncher/build.gradle
+@@ -122,6 +122,7 @@ android {
+             shrinkResources false
+             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+             signingConfig signingConfigs.customDebug
++            resValue "string", "ember_app_name", "Ember Launcher (Dev)"
+             resValue "string", "app_name", "Amethyst (Debug)"
+             resValue "string", "app_short_name", "Amethyst (Debug)"
+             resValue 'string', 'application_package', 'org.angelauramc.amethyst.debug'
+@@ -146,6 +147,7 @@ android {
+             // defaultConfig already set
+             // multiDexEnabled = true
+             // debuggable = true
++            resValue "string", "ember_app_name", "Ember Launcher"
+             resValue "string", "app_name", "Amethyst"
+             resValue "string", "app_short_name", "Amethyst"
+             resValue 'string', 'storageProviderAuthorities', 'org.angelauramc.amethyst.scoped.gamefolder'
+diff --git a/app_pojavlauncher/src/main/AndroidManifest.xml b/app_pojavlauncher/src/main/AndroidManifest.xml
+index 296fb5a..faf59ac 100644
+--- a/app_pojavlauncher/src/main/AndroidManifest.xml
++++ b/app_pojavlauncher/src/main/AndroidManifest.xml
+@@ -32,10 +32,10 @@
+         android:allowNativeHeapPointerTagging="false"
+         android:appCategory="game"
+         android:hasFragileUserData="true"
+-        android:icon="@mipmap/ic_launcher"
+-        android:roundIcon="@mipmap/ic_launcher_round"
++        android:icon="@mipmap/ember_launcher"
++        android:roundIcon="@mipmap/ember_launcher"
+         android:isGame="true"
+-        android:label="@string/app_name"
++        android:label="@string/ember_app_name"
+         android:process=":launcher"
+         android:resizeableActivity="true"
+         android:theme="@style/AppTheme">
+@@ -50,7 +50,7 @@
+         <activity
+             android:name=".TestStorageActivity"
+             android:exported="true"
+-            android:label="@string/app_short_name"
++            android:label="@string/ember_app_name"
+             android:launchMode="singleTop">
+             <intent-filter>
+                 <action android:name="android.intent.action.MAIN" />
+@@ -60,7 +60,7 @@
+         </activity>
+         <activity
+             android:name=".LauncherActivity"
+-            android:label="@string/app_short_name"
++            android:label="@string/ember_app_name"
+             android:windowSoftInputMode="adjustResize"/>
+         <activity
+             android:name=".ImportControlActivity"
+diff --git a/app_pojavlauncher/src/main/java/net/kdt/pojavlaunch/LauncherActivity.java b/app_pojavlauncher/src/main/java/net/kdt/pojavlaunch/LauncherActivity.java
+index 8124b0c..375fb5a 100644
+--- a/app_pojavlauncher/src/main/java/net/kdt/pojavlaunch/LauncherActivity.java
++++ b/app_pojavlauncher/src/main/java/net/kdt/pojavlaunch/LauncherActivity.java
+@@ -140,6 +140,8 @@ public class LauncherActivity extends BaseActivity {
+         public void onFragmentResumed(@NonNull FragmentManager fm, @NonNull Fragment f) {
+             mSettingsButton.setImageDrawable(ContextCompat.getDrawable(getBaseContext(), f instanceof MainMenuFragment
+                     ? R.drawable.ic_menu_settings : R.drawable.ic_menu_home));
++            mSettingsButton.setContentDescription(getString(f instanceof MainMenuFragment
++                    ? R.string.a50_nav_settings : R.string.a50_nav_play));
+         }
+     };
+ 
+diff --git a/app_pojavlauncher/src/main/java/net/kdt/pojavlaunch/fragments/MainMenuFragment.java b/app_pojavlauncher/src/main/java/net/kdt/pojavlaunch/fragments/MainMenuFragment.java
+index 19bb36b..33d7742 100644
+--- a/app_pojavlauncher/src/main/java/net/kdt/pojavlaunch/fragments/MainMenuFragment.java
++++ b/app_pojavlauncher/src/main/java/net/kdt/pojavlaunch/fragments/MainMenuFragment.java
+@@ -59,6 +59,24 @@ public class MainMenuFragment extends Fragment {
+         Button mPlayButton = view.findViewById(R.id.play_button);
+         mVersionSpinner = view.findViewById(R.id.mc_version_spinner);
+ 
++        // Lightweight shortcuts reuse the existing flows and their access checks.
++        view.findViewById(R.id.a50_content_shortcut).setOnClickListener(v -> {
++            if (!hasOnlineProfile()) {
++                hasNoOnlineProfileDialog(requireActivity());
++                return;
++            }
++            Tools.swapFragment(requireActivity(), ModpackCreateFragment.class,
++                    ModpackCreateFragment.TAG, null);
++        });
++        view.findViewById(R.id.a50_accounts_shortcut).setOnClickListener(v -> {
++            com.kdt.mcgui.mcAccountSpinner accounts = requireActivity().findViewById(R.id.account_spinner);
++            // The upstream empty spinner opens signup only through touch, not performClick().
++            if (accounts.getCount() <= 1) ExtraCore.setValue(ExtraConstants.SELECT_AUTH_METHOD, true);
++            else accounts.performClick();
++        });
++        view.findViewById(R.id.a50_settings_shortcut).setOnClickListener(v ->
++                requireActivity().findViewById(R.id.setting_button).performClick());
++
+         mNewsButton.setOnClickListener(v -> Tools.openURL(requireActivity(), Tools.URL_HOME));
+         mDiscordButton.setOnClickListener(v -> Tools.openURL(requireActivity(), getString(R.string.discord_invite)));
+         mCustomControlButton.setOnClickListener(v -> startActivity(new Intent(requireContext(), CustomControlsActivity.class)));
+diff --git a/app_pojavlauncher/src/main/java/net/kdt/pojavlaunch/fragments/SelectAuthFragment.java b/app_pojavlauncher/src/main/java/net/kdt/pojavlaunch/fragments/SelectAuthFragment.java
+index 5166206..6bc04a0 100644
+--- a/app_pojavlauncher/src/main/java/net/kdt/pojavlaunch/fragments/SelectAuthFragment.java
++++ b/app_pojavlauncher/src/main/java/net/kdt/pojavlaunch/fragments/SelectAuthFragment.java
+@@ -27,5 +27,8 @@ public class SelectAuthFragment extends Fragment {
+ 
+         mMicrosoftButton.setOnClickListener(v -> Tools.swapFragment(requireActivity(), MicrosoftLoginFragment.class, MicrosoftLoginFragment.TAG, null));
+         mLocalButton.setOnClickListener(v -> hasNoOnlineProfileDialog(requireActivity(), () -> Tools.swapFragment(requireActivity(), LocalLoginFragment.class, LocalLoginFragment.TAG, null)));
++        // Signup stays on Microsoft's official website; no credentials are collected here.
++        view.findViewById(R.id.a50_microsoft_signup).setOnClickListener(v ->
++                Tools.openURL(requireActivity(), "https://signup.live.com/"));
+     }
+ }
+diff --git a/app_pojavlauncher/src/main/java/net/kdt/pojavlaunch/prefs/A50StarterPreset.java b/app_pojavlauncher/src/main/java/net/kdt/pojavlaunch/prefs/A50StarterPreset.java
+new file mode 100644
+index 0000000..09fcedc
+--- /dev/null
++++ b/app_pojavlauncher/src/main/java/net/kdt/pojavlaunch/prefs/A50StarterPreset.java
+@@ -0,0 +1,16 @@
++package net.kdt.pojavlaunch.prefs;
++
++/** Conservative, experimental starting values; not a performance guarantee. */
++public final class A50StarterPreset {
++    public static final int RESOLUTION_PERCENT = 50;
++
++    private A50StarterPreset() {}
++
++    /** Uses reported physical RAM, never advertised RAM expansion. */
++    public static int heapMiB(boolean is32Bit, int physicalRamMiB) {
++        if (physicalRamMiB <= 0) return 512;
++        if (physicalRamMiB < 1024) return 296;
++        if (physicalRamMiB < 2048) return 512;
++        return is32Bit ? 696 : 936;
++    }
++}
+diff --git a/app_pojavlauncher/src/main/java/net/kdt/pojavlaunch/prefs/screens/LauncherPreferenceVideoFragment.java b/app_pojavlauncher/src/main/java/net/kdt/pojavlaunch/prefs/screens/LauncherPreferenceVideoFragment.java
+index c17bfd4..c8812d9 100644
+--- a/app_pojavlauncher/src/main/java/net/kdt/pojavlaunch/prefs/screens/LauncherPreferenceVideoFragment.java
++++ b/app_pojavlauncher/src/main/java/net/kdt/pojavlaunch/prefs/screens/LauncherPreferenceVideoFragment.java
+@@ -4,6 +4,7 @@ import android.content.SharedPreferences;
+ import android.os.Build;
+ import android.os.Bundle;
+ 
++import androidx.appcompat.app.AlertDialog;
+ import androidx.preference.ListPreference;
+ import androidx.preference.SwitchPreference;
+ import androidx.preference.SwitchPreferenceCompat;
+@@ -12,6 +13,8 @@ import net.kdt.pojavlaunch.R;
+ import net.kdt.pojavlaunch.Tools;
+ import net.kdt.pojavlaunch.prefs.CustomSeekBarPreference;
+ import net.kdt.pojavlaunch.prefs.LauncherPreferences;
++import net.kdt.pojavlaunch.prefs.A50StarterPreset;
++import static net.kdt.pojavlaunch.Architecture.is32BitsDevice;
+ 
+ /**
+  * Fragment for any settings video related
+@@ -45,6 +48,57 @@ public class LauncherPreferenceVideoFragment extends LauncherPreferenceFragment
+         requirePreference("alternate_surface", SwitchPreferenceCompat.class).setChecked(LauncherPreferences.PREF_USE_ALTERNATE_SURFACE);
+         requirePreference("force_vsync", SwitchPreferenceCompat.class).setChecked(LauncherPreferences.PREF_FORCE_VSYNC);
+ 
++        requirePreference("a50_apply_starter_preset").setOnPreferenceClickListener(preference -> {
++            int heap = A50StarterPreset.heapMiB(is32BitsDevice(), Tools.getTotalDeviceMemory(requireContext()));
++            new AlertDialog.Builder(requireContext())
++                    .setTitle(R.string.a50_preset_title)
++                    .setMessage(getString(R.string.a50_preset_confirm, heap))
++                    .setNegativeButton(android.R.string.cancel, null)
++                    .setPositiveButton(R.string.a50_apply, (dialog, which) -> {
++                        SharedPreferences prefs = LauncherPreferences.DEFAULT_PREF;
++                        SharedPreferences.Editor editor = prefs.edit();
++                        // Snapshot only once; repeated Apply must not destroy the original values.
++                        if (!prefs.getBoolean("a50_preset_has_backup", false)) {
++                            editor.putBoolean("a50_preset_had_allocation", prefs.contains("allocation"));
++                            editor.putBoolean("a50_preset_had_resolution", prefs.contains("resolutionRatio"));
++                            editor.putInt("a50_preset_old_allocation", LauncherPreferences.PREF_RAM_ALLOCATION);
++                            editor.putInt("a50_preset_old_resolution", (int) (LauncherPreferences.PREF_SCALE_FACTOR * 100));
++                            editor.putBoolean("a50_preset_has_backup", true);
++                        }
++                        editor.putInt("allocation", heap)
++                                .putInt("resolutionRatio", A50StarterPreset.RESOLUTION_PERCENT).apply();
++                        refreshPresetValues(resolutionSeekbar);
++                    }).show();
++            return true;
++        });
++        requirePreference("a50_restore_starter_preset").setOnPreferenceClickListener(preference -> {
++            new AlertDialog.Builder(requireContext())
++                    .setTitle(R.string.a50_preset_restore)
++                    .setMessage(R.string.a50_preset_restore_confirm)
++                    .setNegativeButton(android.R.string.cancel, null)
++                    .setPositiveButton(R.string.a50_restore, (dialog, which) -> {
++                        SharedPreferences prefs = LauncherPreferences.DEFAULT_PREF;
++                        if (!prefs.getBoolean("a50_preset_has_backup", false)) return;
++                        SharedPreferences.Editor editor = prefs.edit();
++                        if (prefs.getBoolean("a50_preset_had_allocation", false))
++                            editor.putInt("allocation", prefs.getInt("a50_preset_old_allocation", 936));
++                        else editor.remove("allocation");
++                        if (prefs.getBoolean("a50_preset_had_resolution", false))
++                            editor.putInt("resolutionRatio", prefs.getInt("a50_preset_old_resolution", 100));
++                        else editor.remove("resolutionRatio");
++                        editor.remove("a50_preset_has_backup").remove("a50_preset_had_allocation")
++                                .remove("a50_preset_had_resolution").remove("a50_preset_old_allocation")
++                                .remove("a50_preset_old_resolution").apply();
++                        refreshPresetValues(resolutionSeekbar);
++                    }).show();
++            return true;
++        });
++        computeVisibility();
++    }
++
++    private void refreshPresetValues(CustomSeekBarPreference resolutionSeekbar) {
++        LauncherPreferences.loadPreferences(requireContext());
++        resolutionSeekbar.setValue((int) (LauncherPreferences.PREF_SCALE_FACTOR * 100));
+         computeVisibility();
+     }
+ 
+@@ -55,6 +109,8 @@ public class LauncherPreferenceVideoFragment extends LauncherPreferenceFragment
+     }
+ 
+     private void computeVisibility(){
++        requirePreference("a50_restore_starter_preset").setVisible(
++                LauncherPreferences.DEFAULT_PREF.getBoolean("a50_preset_has_backup", false));
+         requirePreference("force_vsync", SwitchPreferenceCompat.class)
+                 .setVisible(LauncherPreferences.PREF_USE_ALTERNATE_SURFACE);
+     }
+diff --git a/app_pojavlauncher/src/main/res/drawable/ember_mark.xml b/app_pojavlauncher/src/main/res/drawable/ember_mark.xml
+new file mode 100644
+index 0000000..12cf684
+--- /dev/null
++++ b/app_pojavlauncher/src/main/res/drawable/ember_mark.xml
+@@ -0,0 +1,9 @@
++<?xml version="1.0" encoding="utf-8"?>
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="108dp" android:height="108dp"
++    android:viewportWidth="108" android:viewportHeight="108">
++    <path android:fillColor="#F5A623"
++        android:pathData="M56,20 C59,36 78,44 78,63 C78,78 67,88 54,88 C39,88 30,78 30,64 C30,52 39,43 44,36 C43,47 48,50 51,52 C58,42 58,32 56,20 Z" />
++    <path android:fillColor="#FFE0A3"
++        android:pathData="M55,53 C55,63 65,66 65,75 C65,82 60,86 54,86 C47,86 43,81 43,75 C43,67 51,62 55,53 Z" />
++</vector>
+diff --git a/app_pojavlauncher/src/main/res/layout/activity_pojav_launcher.xml b/app_pojavlauncher/src/main/res/layout/activity_pojav_launcher.xml
+index b4d20e0..1332c7d 100644
+--- a/app_pojavlauncher/src/main/res/layout/activity_pojav_launcher.xml
++++ b/app_pojavlauncher/src/main/res/layout/activity_pojav_launcher.xml
+@@ -8,7 +8,10 @@
+ 
+     <com.kdt.mcgui.mcAccountSpinner
+         android:id="@+id/account_spinner"
+-        android:layout_width="match_parent"
++        android:layout_width="0dp"
++        android:contentDescription="@string/a50_nav_accounts"
++        app:layout_constraintStart_toStartOf="parent"
++        app:layout_constraintEnd_toStartOf="@id/setting_button"
+         android:layout_height="@dimen/_52sdp"
+ 
+         android:dropDownWidth="@dimen/_250sdp"
+@@ -18,6 +21,7 @@
+ 
+     <ImageButton
+         android:id="@+id/setting_button"
++        android:contentDescription="@string/a50_nav_settings"
+         android:layout_width="@dimen/_52sdp"
+         android:layout_height="@dimen/_52sdp"
+         android:background="?attr/selectableItemBackground"
+diff --git a/app_pojavlauncher/src/main/res/layout/fragment_launcher.xml b/app_pojavlauncher/src/main/res/layout/fragment_launcher.xml
+index ad6f722..09b427a 100644
+--- a/app_pojavlauncher/src/main/res/layout/fragment_launcher.xml
++++ b/app_pojavlauncher/src/main/res/layout/fragment_launcher.xml
+@@ -52,13 +52,52 @@
+ 				app:layout_constraintEnd_toEndOf="parent"/>
+ 
+ 
++            <LinearLayout
++                android:id="@+id/a50_navigation_shortcuts"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:orientation="horizontal"
++                app:layout_constraintTop_toBottomOf="@id/news_button">
++                <com.kdt.mcgui.MineButton
++                    android:id="@+id/a50_content_shortcut"
++                    android:layout_width="0dp"
++                    android:layout_height="wrap_content"
++                    android:layout_weight="1"
++                    android:minHeight="48dp"
++                    android:text="@string/a50_nav_content"
++                    android:textSize="@dimen/_12ssp" />
++                <com.kdt.mcgui.MineButton
++                    android:id="@+id/a50_accounts_shortcut"
++                    android:layout_width="0dp"
++                    android:layout_height="wrap_content"
++                    android:layout_weight="1"
++                    android:minHeight="48dp"
++                    android:text="@string/a50_nav_accounts"
++                    android:textSize="@dimen/_12ssp" />
++                <com.kdt.mcgui.MineButton
++                    android:id="@+id/a50_settings_shortcut"
++                    android:layout_width="0dp"
++                    android:layout_height="wrap_content"
++                    android:layout_weight="1"
++                    android:minHeight="48dp"
++                    android:text="@string/a50_nav_settings"
++                    android:textSize="@dimen/_12ssp" />
++            </LinearLayout>
++            <TextView
++                android:id="@+id/a50_content_hint"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:padding="8dp"
++                android:text="@string/a50_content_hint"
++                app:layout_constraintTop_toBottomOf="@id/a50_navigation_shortcuts" />
++
+ 			<com.kdt.mcgui.LauncherMenuButton
+ 				android:id="@+id/custom_control_button"
+ 				style="@style/LauncherMenuButton.Universal"
+ 				android:layout_width="match_parent"
+ 				android:drawableStart="@drawable/ic_menu_custom_controls"
+ 				android:text="@string/mcl_option_customcontrol"
+-				app:layout_constraintTop_toBottomOf="@id/news_button" />
++				app:layout_constraintTop_toBottomOf="@id/a50_content_hint" />
+ 
+ 			<com.kdt.mcgui.LauncherMenuButton
+ 				android:id="@+id/install_jar_button"
+@@ -83,6 +122,12 @@
+ 				android:drawableStart="@drawable/ic_folder"
+ 				android:text="@string/mcl_button_open_directory"
+ 				app:layout_constraintTop_toBottomOf="@id/share_logs_button" />
++            <TextView
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:padding="8dp"
++                android:text="@string/ember_credits"
++                app:layout_constraintTop_toBottomOf="@id/open_files_button" />
+ 		</androidx.constraintlayout.widget.ConstraintLayout>
+ 	</ScrollView>
+ 
+@@ -109,6 +154,7 @@
+ 		android:background="?android:attr/selectableItemBackground"
+ 
+ 		android:src="@drawable/ic_edit_profile"
++        android:contentDescription="@string/a50_edit_profile"
+ 		app:layout_constraintBottom_toBottomOf="@+id/mc_version_spinner"
+ 		app:layout_constraintEnd_toEndOf="parent"
+ 		app:layout_constraintTop_toTopOf="@+id/mc_version_spinner" />
+diff --git a/app_pojavlauncher/src/main/res/layout/fragment_select_auth_method.xml b/app_pojavlauncher/src/main/res/layout/fragment_select_auth_method.xml
+index 3595648..c024d3e 100644
+--- a/app_pojavlauncher/src/main/res/layout/fragment_select_auth_method.xml
++++ b/app_pojavlauncher/src/main/res/layout/fragment_select_auth_method.xml
+@@ -46,10 +46,23 @@
+         android:text="Local account"
+         android:textSize="@dimen/_12ssp"
+         android:layout_marginHorizontal="@dimen/_25sdp"
+-        app:layout_constraintBottom_toBottomOf="@id/login_menu"
++        app:layout_constraintBottom_toTopOf="@id/a50_microsoft_signup"
+         app:layout_constraintEnd_toEndOf="@+id/login_menu"
+         app:layout_constraintHorizontal_bias="1.0"
+         app:layout_constraintStart_toStartOf="@+id/login_menu"
+         app:layout_constraintTop_toBottomOf="@+id/button_microsoft_authentication" />
+ 
++    <com.kdt.mcgui.MineButton
++        android:id="@+id/a50_microsoft_signup"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:minHeight="48dp"
++        android:layout_marginHorizontal="@dimen/_25sdp"
++        android:text="@string/a50_microsoft_signup"
++        android:textSize="@dimen/_12ssp"
++        app:layout_constraintTop_toBottomOf="@id/button_local_authentication"
++        app:layout_constraintBottom_toBottomOf="@id/login_menu"
++        app:layout_constraintStart_toStartOf="@id/login_menu"
++        app:layout_constraintEnd_toEndOf="@id/login_menu" />
++
+ </androidx.constraintlayout.widget.ConstraintLayout>
+\ No newline at end of file
+diff --git a/app_pojavlauncher/src/main/res/mipmap-anydpi-v26/ember_launcher.xml b/app_pojavlauncher/src/main/res/mipmap-anydpi-v26/ember_launcher.xml
+new file mode 100644
+index 0000000..9049c1d
+--- /dev/null
++++ b/app_pojavlauncher/src/main/res/mipmap-anydpi-v26/ember_launcher.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
++    <background android:drawable="@color/ember_icon_background" />
++    <foreground android:drawable="@drawable/ember_mark" />
++</adaptive-icon>
+diff --git a/app_pojavlauncher/src/main/res/mipmap-anydpi/ember_launcher.xml b/app_pojavlauncher/src/main/res/mipmap-anydpi/ember_launcher.xml
+new file mode 100644
+index 0000000..548ca18
+--- /dev/null
++++ b/app_pojavlauncher/src/main/res/mipmap-anydpi/ember_launcher.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="108dp" android:height="108dp"
++    android:viewportWidth="108" android:viewportHeight="108">
++    <path android:fillColor="#181A1C" android:pathData="M0,0 L108,0 L108,108 L0,108 Z" />
++    <path android:fillColor="#F5A623"
++        android:pathData="M56,20 C59,36 78,44 78,63 C78,78 67,88 54,88 C39,88 30,78 30,64 C30,52 39,43 44,36 C43,47 48,50 51,52 C58,42 58,32 56,20 Z" />
++    <path android:fillColor="#FFE0A3"
++        android:pathData="M55,53 C55,63 65,66 65,75 C65,82 60,86 54,86 C47,86 43,81 43,75 C43,67 51,62 55,53 Z" />
++</vector>
+diff --git a/app_pojavlauncher/src/main/res/values/colors.xml b/app_pojavlauncher/src/main/res/values/colors.xml
+index 927d969..c7dedeb 100644
+--- a/app_pojavlauncher/src/main/res/values/colors.xml
++++ b/app_pojavlauncher/src/main/res/values/colors.xml
+@@ -3,13 +3,15 @@
+     <color name="control_button_color">#4CC4C4C4</color>
+     <color name="control_button_pressed_color">#4D000000</color>
+ 
+-    <color name="minebutton_color">#9649b8</color>
+-    <color name="background_app">#181818</color>
++    <color name="minebutton_color">#9B5700</color>
++    <color name="background_app">#181A1C</color>
+     <color name="divider">@color/background_overlay</color>
+     <color name="background_overlay">#464646</color>
+-    <color name="background_status_bar">#242424</color>
+-    <color name="background_bottom_bar">#232323</color>
++    <color name="background_status_bar">#22262B</color>
++    <color name="background_bottom_bar">#202327</color>
+ 
+     <color name="primary_text">#FFFFFF</color>
+     <color name="secondary_text">#B2B2B2</color>
++    <color name="ember_accent">#F5A623</color>
++    <color name="ember_icon_background">#181A1C</color>
+ </resources>
+\ No newline at end of file
+diff --git a/app_pojavlauncher/src/main/res/values/strings_a50.xml b/app_pojavlauncher/src/main/res/values/strings_a50.xml
+new file mode 100644
+index 0000000..84a888b
+--- /dev/null
++++ b/app_pojavlauncher/src/main/res/values/strings_a50.xml
+@@ -0,0 +1,18 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="a50_nav_play">Play</string>
++    <string name="a50_nav_content">Content</string>
++    <string name="a50_nav_accounts">Accounts</string>
++    <string name="a50_nav_settings">Settings</string>
++    <string name="a50_content_hint">Content: browse or import modpacks. Individual mods and packs are planned.</string>
++    <string name="a50_edit_profile">Edit game profile</string>
++    <string name="a50_microsoft_signup">Create a Microsoft account ↗</string>
++    <string name="a50_preset_title">A50 starter settings (experimental)</string>
++    <string name="a50_preset_summary">Opt-in low-memory starting point; leaves renderer and mods unchanged.</string>
++    <string name="a50_preset_confirm">Set Java heap to %1$d MiB and render resolution to 50%%? Renderer, runtime, game version, mods, worlds and in-game options will not change. These are untested starting values, not an FPS guarantee. Use a small render distance in Minecraft. Settings apply to all game profiles without per-profile overrides.</string>
++    <string name="a50_apply">Apply</string>
++    <string name="a50_preset_restore">Restore settings from before preset</string>
++    <string name="a50_preset_restore_confirm">Restore the Java heap and resolution saved before the first Apply? Any later manual changes to these two settings will be replaced. Other settings will not change.</string>
++    <string name="a50_restore">Restore</string>
++    <string name="ember_credits">Ember Launcher · based on Amethyst / PojavLauncher. Independent project, not affiliated with Mojang or Microsoft.</string>
++</resources>
+diff --git a/app_pojavlauncher/src/main/res/values/styles.xml b/app_pojavlauncher/src/main/res/values/styles.xml
+index 4da162a..23dfb83 100644
+--- a/app_pojavlauncher/src/main/res/values/styles.xml
++++ b/app_pojavlauncher/src/main/res/values/styles.xml
+@@ -3,6 +3,7 @@
+     <!-- Light or not? -->
+     <style name="AppTheme" parent="@style/Theme.AppCompat.NoActionBar">
+         <item name="windowNoTitle">true</item>
++        <item name="colorAccent">@color/ember_accent</item>
+         <item name="windowActionBar">false</item>
+         <item name="android:windowContentOverlay">@null</item>
+         <item name="android:statusBarColor">@color/background_status_bar</item>
+diff --git a/app_pojavlauncher/src/main/res/xml/pref_video.xml b/app_pojavlauncher/src/main/res/xml/pref_video.xml
+index f0dbf92..2259e44 100644
+--- a/app_pojavlauncher/src/main/res/xml/pref_video.xml
++++ b/app_pojavlauncher/src/main/res/xml/pref_video.xml
+@@ -5,6 +5,13 @@
+     <net.kdt.pojavlaunch.prefs.BackButtonPreference/>
+ 
+     <PreferenceCategory android:title="@string/preference_category_video" >
++        <Preference
++            android:key="a50_apply_starter_preset"
++            android:title="@string/a50_preset_title"
++            android:summary="@string/a50_preset_summary" />
++        <Preference
++            android:key="a50_restore_starter_preset"
++            android:title="@string/a50_preset_restore" />
+         <Preference
+             android:title="@string/mcl_setting_title_renderer_settings"
+             android:summary="@string/mcl_setting_title_renderer_subtitle"
