@@ -105,11 +105,20 @@ jobs:
           ./scripts/languagelist_updater.sh
           ./gradlew --no-daemon --max-workers=2 :app_pojavlauncher:assembleDebug |& tee ../out/baseline-build.log
           sha256sum app_pojavlauncher/build/outputs/apk/debug/*.apk > ../out/baseline-apk.sha256
-          # Restore only the known generated file before apply.sh's cleanliness check.
-          language_list=app_pojavlauncher/src/main/assets/language_list.txt
-          if git ls-files --error-unmatch "$language_list" >/dev/null 2>&1; then
-            git restore --worktree -- "$language_list"
-          fi
+          # Restore only observed, tracked build-generated assets before apply.sh.
+          git diff --stat > ../out/baseline-generated-assets.txt
+          generated_files=(
+            app_pojavlauncher/src/main/assets/language_list.txt
+            app_pojavlauncher/src/main/assets/components/lwjgl3/3.3.3/lwjgl-3.3.3-merged-modules.jar
+            app_pojavlauncher/src/main/assets/components/lwjgl3/3.3.3/version
+            app_pojavlauncher/src/main/assets/components/lwjgl3/3.4.1/lwjgl-3.4.1-merged-modules.jar
+            app_pojavlauncher/src/main/assets/components/lwjgl3/3.4.1/version
+          )
+          for generated_file in "${generated_files[@]}"; do
+            if git ls-files --error-unmatch "$generated_file" >/dev/null 2>&1; then
+              git restore --worktree -- "$generated_file"
+            fi
+          done
           git diff --exit-code
 
       - name: Apply reviewed patch and run source checks
