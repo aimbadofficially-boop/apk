@@ -1,0 +1,136 @@
+name: Build Ember debug APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ember-debug-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out Ember patch bundle
+        uses: actions/checkout@v4
+        with:
+          path: patch-bundle
+          persist-credentials: false
+
+      - name: Check out exact upstream baseline
+        uses: actions/checkout@v4
+        with:
+          repository: AngelAuraMC/Amethyst-Android
+          ref: 9423d6054115767b56de7ed0b83ed18fc1eba3c2
+          path: upstream
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up host JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android command-line tools
+        uses: android-actions/setup-android@v3
+
+      - name: Install pinned Android build dependencies
+        run: |
+          sdkmanager 'platforms;android-37' 'ndk;27.3.13750724'
+          df -h .
+          mkdir -p out
+
+      - name: Fetch JRE8 artifact from a fixed successful upstream run
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const owner = 'AngelAuraMC';
+            const repo = 'angelauramc-openjdk-build';
+            const run_id = 41266229539;
+            const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
+              owner, repo, run_id, per_page: 100
+            });
+            const artifact = artifacts.find(a => a.name === 'jre8-pojav' && !a.expired);
+            if (!artifact) throw new Error('Pinned jre8-pojav artifact is missing or expired. Select and review another official runtime build; do not use empty placeholders.');
+            const download = await github.rest.actions.downloadArtifact({
+              owner, repo, artifact_id: artifact.id, archive_format: 'zip'
+            });
+            fs.mkdirSync('out', {recursive: true});
+            fs.writeFileSync('out/jre8-artifact.json', JSON.stringify({owner, repo, run_id, artifact}, null, 2));
+            fs.writeFileSync('runtime.zip', Buffer.from(download.data));
+
+      - name: Verify runtime archive digest and required files
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib, zipfile
+          archive = pathlib.Path('runtime.zip')
+          digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+          metadata = json.loads(pathlib.Path('out/jre8-artifact.json').read_text())
+          expected = metadata['artifact'].get('digest')
+          if expected and expected != 'sha256:' + digest:
+              raise SystemExit('GitHub runtime artifact digest mismatch')
+          pathlib.Path('out/runtime-archive.sha256').write_text(digest + '  runtime.zip\n')
+          root = pathlib.Path('upstream/app_pojavlauncher/src/main/assets/components/jre').resolve()
+          root.mkdir(parents=True, exist_ok=True)
+          with zipfile.ZipFile(archive) as z:
+              for info in z.infolist():
+                  destination = (root / info.filename).resolve()
+                  if not destination.is_relative_to(root):
+                      raise SystemExit('Unsafe path in runtime archive')
+              z.extractall(root)
+          for name in ['version', 'universal.tar.xz', 'bin-arm.tar.xz', 'bin-arm64.tar.xz', 'bin-x86.tar.xz', 'bin-x86_64.tar.xz']:
+              p = root / name
+              if not p.is_file() or p.stat().st_size == 0:
+                  raise SystemExit('Missing/empty required runtime file: ' + name)
+          PY
+
+      - name: Confirm Gradle wrapper and build unmodified baseline
+        working-directory: upstream
+        run: |
+          ./gradlew --version |& tee ../out/gradle-version.log
+          ./scripts/languagelist_updater.sh
+          ./gradlew --no-daemon --max-workers=2 :app_pojavlauncher:assembleDebug |& tee ../out/baseline-build.log
+          sha256sum app_pojavlauncher/build/outputs/apk/debug/*.apk > ../out/baseline-apk.sha256
+          # Restore only the known generated file before apply.sh's cleanliness check.
+          language_list=app_pojavlauncher/src/main/assets/language_list.txt
+          if git ls-files --error-unmatch "$language_list" >/dev/null 2>&1; then
+            git restore --worktree -- "$language_list"
+          fi
+          git diff --exit-code
+
+      - name: Apply reviewed patch and run source checks
+        working-directory: upstream
+        run: |
+          sh ../patch-bundle/ember-phase1/apply.sh
+          ./a50-tests/run.sh |& tee ../out/source-checks.log
+          git diff --check
+          git diff --stat > ../out/patch-stat.txt
+
+      - name: Build patched debug APK
+        working-directory: upstream
+        run: |
+          ./scripts/languagelist_updater.sh
+          ./gradlew --no-daemon --max-workers=2 :app_pojavlauncher:assembleDebug |& tee ../out/patched-build.log
+          cp app_pojavlauncher/build/outputs/apk/debug/app_pojavlauncher-debug.apk ../out/ember-debug.apk
+          cd ../out
+          sha256sum ember-debug.apk > ember-debug.apk.sha256
+
+      - name: Upload installable debug APK and evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ember-debug-${{ github.run_number }}
+          path: out/
+          if-no-files-found: warn
+          retention-days: 14
